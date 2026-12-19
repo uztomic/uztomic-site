@@ -242,6 +242,7 @@ form.lead-form{background:var(--card);color:var(--ink);border-radius:var(--r-lg)
 .field textarea{min-height:110px;resize:vertical}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .form-note{font-size:13.5px;color:var(--muted)}
+.consent{display:flex;gap:8px;align-items:center;font-size:14px;margin:4px 0 12px}
 .form-status{font-weight:700;font-size:15px;min-height:22px;margin:0}
 .form-status.is-ok{color:#0b8a54}
 .form-status.is-err{color:#c0392b}
@@ -500,6 +501,7 @@ footer a{color:#fff;text-decoration:none;font-weight:600}
           <select id="fBudget"><option>2–6 mln</option><option>6–12 mln</option><option>12–25 mln</option><option>25 mln+</option><option data-i18n="o6">Hali aniq emas</option></select></div>
       </div>
       <div class="field"><label for="fMsg" data-i18n="f.msg">Loyiha haqida qisqacha</label><textarea id="fMsg" data-i18n-ph="f.msgph" placeholder="Masalan: 3 ta filialli do'konimiz bor, ombor va nasiyani hisoblash kerak"></textarea></div>
+      <label class="consent"><input type="checkbox" id="fConsent" required checked> <span data-i18n="f.consent">Menga qo'ng'iroq qilishga roziman</span></label>
       <button class="btn btn--orange" type="submit" id="leadSend" data-i18n="f.send">Yuborish</button>
       <p class="form-status" id="formStatus" role="status" aria-live="polite"></p>
       <p class="form-note" data-i18n="f.note">Xabaringiz to'g'ridan-to'g'ri bizga keladi, 24 soat ichida o'zimiz bog'lanamiz. Ma'lumotlaringiz faqat siz bilan bog'lanish uchun.</p>
@@ -651,7 +653,7 @@ const RU = {
   'c.title':'Свяжитесь с нами','c.addr':'Адрес','c.lead':'Напишите или позвоните — ответим в течение 24 часов. Первая консультация бесплатна и ни к чему не обязывает.',
   'c.tg':'Telegram — самый быстрый ответ','c.ph':'Рахматиллох Ганиев · ежедневно 9:00–22:00','c.em':'Для документов и договоров',
   'f.name':'Ваше имя','f.phone':'Телефон','f.type':'Что нужно','f.budget':'Бюджет','f.msg':'Коротко о проекте','f.msgph':'Например: у нас магазин с 3 филиалами, нужен учёт склада и долгов','f.send':'Отправить',
-  'f.note':'Заявка придёт прямо к нам, мы свяжемся с вами в течение 24 часов. Данные используются только для связи с вами.',
+  'f.consent':'Согласен(на) на звонок','f.note':'Заявка придёт прямо к нам, мы свяжемся с вами в течение 24 часов. Данные используются только для связи с вами.',
   'o1':'Мобильное приложение','o2':'Сайт','o3':'CRM / ERP система','o4':'Telegram-бот','o5':'Пока не знаю','o6':'Пока не определён','ft.addr':'Коканд, Ферганская область',
 };
 const UI = {
@@ -767,7 +769,18 @@ $('#calcForm').addEventListener('change', (e) => {
   updateCalc();
 });
 
-// Murojaatlar Telegram bot orqali to'g'ridan-to'g'ri Uztomic'ga keladi
+// Murojaatlar Uztomic AI Sotuv Menejeri CRM'iga tushadi: AI agent ish vaqtida 1 daqiqada o'zi qo'ng'iroq qiladi.
+// Token: panel → Integratsiyalar → Sayt formasi (domen: uztomic.uz). Bo'sh bo'lsa faqat Telegramga yuboriladi.
+const CRM = { url: 'https://cgmweysngabxpmdpjrpj.supabase.co/functions/v1/leads', token: '' };
+async function sendToCrm(f) {
+  if (!CRM.token) return false;
+  const r = await fetch(CRM.url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
+    token: CRM.token, name: f.name, phone: f.phone, interest: f.interest, comment: f.comment,
+    utm: Object.fromEntries(new URLSearchParams(location.search).entries()),
+    consent: { granted: f.consent, text_version: 'uztomic-site-v1', purpose: 'response' } }) });
+  return r.ok;
+}
+// Murojaatlar Telegram bot orqali to'g'ridan-to'g'ri Uztomic'ga ham keladi
 const TG = { token: '9048753641:AAGwexzKJWPU4HYeXWdNcZcURNiMraK0AaI', chat: '8121648709' };
 async function sendToTelegram(text) {
   const body = new URLSearchParams({ chat_id: TG.chat, text, disable_web_page_preview: 'true' });
@@ -800,9 +813,11 @@ $('#leadForm').addEventListener('submit', async (e) => {
   if (Date.now() - lastSent < 15000) { setStatus(u.sent, 'ok'); return; }
   const text = ['🆕 ' + u.formHead + ' (uztomic.uz)', `👤 ${name}`, `📞 ${phone}`, `🧩 ${$('#fType').value}`, `💰 ${$('#fBudget').value}`,
     $('#fMsg').value.trim() ? `📝 ${$('#fMsg').value.trim()}` : '', `🌐 ${lang.toUpperCase()}`].filter(Boolean).join('\n').slice(0, 4000);
+  if (!$('#fConsent').checked) { setStatus(u.needFields, 'err'); $('#fConsent').focus(); return; }
   btn.disabled = true; setStatus(u.sending, '');
   try {
-    await sendToTelegram(text);
+    const crmOk = await sendToCrm({ name, phone, interest: `${$('#fType').value}, ${$('#fBudget').value}`, comment: $('#fMsg').value.trim().slice(0, 1000), consent: true }).catch(() => false);
+    await sendToTelegram(text + (crmOk ? '\n✅ CRM' : '')).catch((err) => { if (!crmOk) throw err; });
     lastSent = Date.now();
     e.target.reset();
     setStatus(u.sent, 'ok');
